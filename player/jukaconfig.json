@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "AppName": "JukaHub",
   "Version": "0.4.0",
   "Width": 1280,
@@ -42,7 +42,7 @@
     "reducedMotion": true,
     "lowPower": true,
     "powerMode": "",
-    "transition": "fade",
+    "transition": "none",
     "focusMotion": "scale",
     "idleMotion": "ambient",
     "listScroll": "snap",
@@ -88,7 +88,7 @@
       "labelColor": "#f8fafc",
       "listScroll": "snap",
       "swapABButtons": false,
-      "transition": "fade"
+      "transition": "none"
     }
   },
   "channel_profile": {

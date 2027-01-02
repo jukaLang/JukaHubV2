@@ -9,13 +9,13 @@ package main
 // The motion model now has one field per motion role, each with a small set of
 // renderable behaviors (more may be added by layouts and presets later):
 //
-//   transition:  instant | fade — how scene changes arrive
+//   transition:  none | fade | swipe-up | swipe-down | tv-static — how scene changes arrive
 //   focusMotion: scale | none   — how the focused card answers the D-pad
 //   idleMotion:  none | breathe | drift | ambient — the idle screen's motion
 //   listScroll:  snap | free | accelerated — list scrolling feel
 //
 // An empty value means "the default for this build", so every config written
-// before this field existed keeps its current behavior. Unknown spellings are
+// before this field existed uses that default. Unknown spellings are
 // normalized to the default rather than rejected: a handheld config written by
 // hand or by the builder must never stop JukaHub from starting.
 
@@ -23,8 +23,14 @@ import "strings"
 
 // enum values for Variables.Transition
 const (
+	TransitionNone      = "none"
+	TransitionFade      = "fade"
+	TransitionSwipeUp   = "swipe-up"
+	TransitionSwipeDown = "swipe-down"
+	TransitionTVStatic  = "tv-static"
+	// TransitionInstant is the old spelling for none; normalizeMotionConfig
+	// maps it to TransitionNone.
 	TransitionInstant = "instant"
-	TransitionFade    = "fade"
 )
 
 // enum values for Variables.FocusMotion
@@ -78,11 +84,13 @@ func normalizeMotionConfig(cfg *Config) {
 	if cfg == nil {
 		return
 	}
-	switch t := motionRoleValue(cfg.Variables.Transition, TransitionFade); t {
-	case TransitionInstant, TransitionFade:
+	switch t := motionRoleValue(cfg.Variables.Transition, TransitionNone); t {
+	case TransitionNone, TransitionFade, TransitionSwipeUp, TransitionSwipeDown, TransitionTVStatic:
 		cfg.Variables.Transition = t
+	case TransitionInstant:
+		cfg.Variables.Transition = TransitionNone
 	default:
-		cfg.Variables.Transition = TransitionFade
+		cfg.Variables.Transition = TransitionNone
 	}
 	switch f := motionRoleValue(cfg.Variables.FocusMotion, FocusMotionScale); f {
 	case FocusMotionScale, FocusMotionNone:
@@ -108,9 +116,31 @@ func normalizeMotionConfig(cfg *Config) {
 	}
 }
 
-// motionInstant reports whether scene changes should snap instead of fading.
+// screenTransitionStored is the transition style in cfg, normalized to a known
+// value; none when unset or unknown.
+func screenTransitionStored(cfg *Config) string {
+	if cfg == nil {
+		return TransitionNone
+	}
+	switch t := motionRoleValue(cfg.Variables.Transition, TransitionNone); t {
+	case TransitionFade, TransitionSwipeUp, TransitionSwipeDown, TransitionTVStatic:
+		return t
+	}
+	return TransitionNone
+}
+
+// screenTransitionKind is the transition to play: the stored style, or none
+// when Reduce motion asks for calmer screens.
+func screenTransitionKind(cfg *Config) string {
+	if cfg != nil && effectiveReducedMotion(cfg) {
+		return TransitionNone
+	}
+	return screenTransitionStored(cfg)
+}
+
+// motionInstant reports whether scene changes should snap instead of animating.
 func motionInstant(cfg *Config) bool {
-	return cfg != nil && cfg.Variables.Transition == TransitionInstant
+	return screenTransitionKind(cfg) == TransitionNone
 }
 
 // motionFocusEnabled reports whether the focused card's eased scale lift is

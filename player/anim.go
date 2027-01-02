@@ -367,10 +367,10 @@ const (
 	uiSceneInMS  = 200
 )
 
-// uiSceneFadeMS returns the duration of a scene fade phase ("fade-out" or
-// "fade-in"). Unknown phases report 0 so callers can snap. A config with
-// transition "instant" reports 0 for both phases, which settles the scrim on
-// the same frame instead of waiting out the fade. Animations: Snappy plays
+// uiSceneFadeMS returns the duration of a scene transition phase ("fade-out"
+// or "fade-in"). Unknown phases report 0 so callers can snap. A config with
+// transition "none" (or legacy "instant", or Reduce motion) reports 0 for both
+// phases, which settles the change on the same frame. Animations: Snappy plays
 // both in 60% of the time (motionspeed.go).
 func uiSceneFadeMS(config *Config, phase string) float64 {
 	if motionInstant(config) {

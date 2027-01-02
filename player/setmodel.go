@@ -1154,6 +1154,9 @@ func setBuildSections() []setSection {
 				},
 				// Comfy / Snappy / Off; Off is Reduce motion (motionspeed.go).
 				animSpeedRow(),
+				// None / Fade in / Swipe up / Swipe down / TV static
+				// (screentransition.go).
+				screenTransitionRow(),
 				{
 					ID: "livebg", Label: "Living background", Kind: setKindToggle,
 					Detail: setStatic("Colours drift with the time of day and the weather"),
