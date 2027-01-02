@@ -608,6 +608,40 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		}
 	}
 	info.Engine = engine
+	engineReady := false
+	if terr == nil && libs.Chosen == "arm64-v8a" && m.Split == "" && !splitsRequired {
+		switch {
+		case engine == apkEngineMinecraft:
+			// Modern Minecraft is a GameActivity game: its main library
+			// carries GameActivity's glue (or is the largest library when the
+			// entry scan cannot read it). Name it explicitly so the profile
+			// launches the same library the store inspected.
+			if info.MainLib == "" {
+				for _, f := range chosenLibs {
+					if filepath.Base(f.Name) == "libminecraftpe.so" {
+						info.EntryLib = strings.TrimPrefix(filepath.ToSlash(f.Name), "/")
+						info.MainLib = "libminecraftpe.so"
+						break
+					}
+				}
+				if info.MainLib == "" {
+					if entry, check := apkStoreFindEntryLibrary(p, chosenLibs, apkStoreGameActivityLaunchNeedles); check == apkEntryFound {
+						info.EntryLib, info.MainLib, info.Entry = entry, filepath.Base(entry), apkEntryFound
+					} else if libs.MainLib != "" {
+						info.EntryLib, info.MainLib = libs.MainLib, filepath.Base(libs.MainLib)
+					}
+				}
+			}
+		case apkStoreEngineRunnable(engine):
+			if info.MainLib == "" {
+				if entry, check := apkStoreEngineLibrary(p, chosenLibs, engine); check == apkEntryFound {
+					info.EntryLib = entry
+					info.MainLib = filepath.Base(entry)
+				}
+			}
+			engineReady = info.MainLib != "" && info.EntryLib != ""
+		}
+	}
 	verdictIn := apkStoreVerdictInput{
 		TriageErr:      info.TriageErr,
 		ManifestErr:    info.ManifestErr,
@@ -615,6 +649,7 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		ChosenABI:      info.ChosenABI,
 		Minecraft:      terr == nil && libs.Title.Name == "Minecraft",
 		Engine:         engine,
+		EngineReady:    engineReady,
 		HasCode:        m.HasCode || info.ManifestErr != "",
 		Launcher:       m.Launcher,
 		Activities:     m.Activities,
@@ -730,6 +765,61 @@ var apkStoreEntryNeedles = [][]byte{
 	[]byte("ANativeActivity_onCreate\x00"),
 	[]byte("GameActivity_onCreate\x00"),
 	[]byte("Java_com_google_androidgamesdk_GameActivity_initializeNativeCode\x00"),
+}
+
+// The engine entry points AndroidRT drives directly: Godot's GodotLib
+// natives, GameMaker's RunnerJNILib natives and SDL's SDL_main or
+// SDLActivity natives.
+var apkStoreGodotEntryNeedles = [][]byte{
+	[]byte("Java_org_godotengine_godot_GodotLib_initialize\x00"),
+	[]byte("Java_org_godotengine_godot_GodotLib_setup\x00"),
+	[]byte("Java_org_godotengine_godot_GodotLib_step\x00"),
+}
+
+var apkStoreGameMakerEntryNeedles = [][]byte{
+	[]byte("Java_com_yoyogames_runner_RunnerJNILib_Startup\x00"),
+	[]byte("Java_com_yoyogames_runner_RunnerJNILib_Process\x00"),
+}
+
+var apkStoreSDLEntryNeedles = [][]byte{
+	[]byte("SDL_main\x00"),
+	[]byte("Java_org_libsdl_app_SDLActivity_nativeRunMain\x00"),
+	[]byte("Java_org_libsdl_app_SDLActivity_nativeSetupJNI\x00"),
+	[]byte("Java_org_libsdl_app_SDLActivity_nativeInit\x00"),
+}
+
+// apkStoreEngineLibrary finds the library that carries a runnable engine's
+// native start in the chosen ABI. Known engine library names are checked
+// first; otherwise the bounded entry scan looks for the engine's symbols.
+func apkStoreEngineLibrary(apk string, libs []*zip.File, engine string) (string, apkStoreEntryCheck) {
+	var names []string
+	var needles [][]byte
+	switch engine {
+	case apkEngineGodot:
+		names, needles = []string{"libgodot_android.so"}, apkStoreGodotEntryNeedles
+	case apkEngineGameMaker:
+		names, needles = []string{"libyoyo.so"}, apkStoreGameMakerEntryNeedles
+	case apkEngineSDL:
+		// SDL's glue library is small enough to scan for its own natives
+		// before trusting its name.
+		if entry, check := apkStoreFindEntryLibrary(apk, libs, apkStoreSDLEntryNeedles); check == apkEntryFound {
+			return entry, check
+		}
+		names, needles = []string{"libSDL2.so", "libSDL3.so"}, apkStoreSDLEntryNeedles
+	default:
+		return "", apkEntryUnchecked
+	}
+	for _, want := range names {
+		for _, f := range libs {
+			if filepath.Base(f.Name) == want {
+				return strings.TrimPrefix(filepath.ToSlash(f.Name), "/"), apkEntryFound
+			}
+		}
+	}
+	if len(needles) > 0 {
+		return apkStoreFindEntryLibrary(apk, libs, needles)
+	}
+	return "", apkEntryNone
 }
 
 // apkStoreHasEntryName reports whether b holds one of the entry names.

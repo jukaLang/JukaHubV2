@@ -36,9 +36,11 @@ func apkStoreCheckInstall(e apkStoreCatalogEntry, info apkStoreInfo) error {
 	if info.Tier == apkTierJava {
 		return errors.New("this is a Java APK with no native entry; add it from Your APKs, which keeps its Java start")
 	}
+	engineReady := apkStoreEngineRunnable(info.Engine) && strings.TrimSpace(info.MainLib) != "" &&
+		strings.TrimSpace(info.EntryLib) != ""
 	if info.Manifest.Launcher != "android.app.NativeActivity" &&
 		info.Manifest.Launcher != "com.google.androidgamesdk.GameActivity" &&
-		info.Entry != apkEntryFound {
+		info.Entry != apkEntryFound && !engineReady {
 		return errors.New("the APK does not expose a native activity entry; add a Java APK from Your APKs, which keeps its Java start")
 	}
 	if info.ChosenABI != "arm64-v8a" || !info.Tier.canAdd() {

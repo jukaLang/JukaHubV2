@@ -45,6 +45,11 @@ typedef struct {
 #define FN(env, slot, type) ((type)((*(void *const *const *)(env))[slot]))
 #define GA "com/google/androidgamesdk/GameActivity"
 #define HANDLE ((jlong)0x6a6a)
+#ifdef FAKE_GA_CONFIG
+#define GA_CONFIG_SIG "Lcom/google/androidgamesdk/Config;"
+#else
+#define GA_CONFIG_SIG "Landroid/content/res/Configuration;"
+#endif
 
 static void say(const char *what) { fprintf(stderr, "[gameact] %s\n", what); }
 
@@ -92,6 +97,42 @@ static void onSurfaceChanged(void *env, jobject self, jlong h, jobject surface, 
     fprintf(stderr, "[gameact] onSurfaceChangedNative %dx%d format %d\n", w, hgt, format);
 }
 
+static void onSurfaceRedrawNeeded(void *env, jobject self, jlong h, jobject surface) {
+    fprintf(stderr, "[gameact] onSurfaceRedrawNeededNative handle=%s surface=%s\n", h == HANDLE ? "ok" : "WRONG",
+            surface ? "yes" : "no");
+}
+
+static void onWindowInsetsChanged(void *env, jobject self, jlong h) { handleCall("onWindowInsetsChangedNative", h); }
+
+static void onContentRectChanged(void *env, jobject self, jlong h, jint x, jint y, jint w, jint hgt) {
+    fprintf(stderr, "[gameact] onContentRectChangedNative %d,%d %dx%d\n", x, y, w, hgt);
+}
+
+/* AGDK's long onTouchEventNative passes the MotionEvent and its fields as
+ * separate arguments; the real glue also reads the Java object back. */
+static jboolean onTouchLong(void *env, jobject self, jlong h, jobject event, jint pointerCount, jint historySize,
+                            jint deviceId, jint source, jint action, jlong eventTime, jlong downTime, jint flags,
+                            jint metaState, jint actionButton, jint buttonState, jint classification, jint edgeFlags,
+                            float xPrecision, float yPrecision) {
+    jobject cls = event ? FN(env, S_GetObjectClass, jobject (*)(void *, jobject))(env, event) : NULL;
+    jmethodID getAction = cls ? FN(env, S_GetMethodID, jmethodID (*)(void *, jobject, const char *, const char *))(
+                                    env, cls, "getAction", "()I")
+                              : NULL;
+    jint javaAction = getAction
+                          ? FN(env, S_CallIntMethod, jint (*)(void *, jobject, jmethodID, ...))(env, event, getAction)
+                          : -1;
+    fprintf(stderr,
+            "[gameact] onTouchEventNative long handle=%s pointers=%d action=%d javaAction=%d source=%d eventTime=%s "
+            "flags=%d meta=%d button=%d actionButton=%d classification=%d edge=%d precision=%.1f/%.1f\n",
+            h == HANDLE ? "ok" : "WRONG", pointerCount, action, javaAction, source, eventTime > 0 ? "ok" : "missing",
+            flags, metaState, buttonState, actionButton, classification, edgeFlags, xPrecision, yPrecision);
+    (void)self;
+    (void)historySize;
+    (void)deviceId;
+    (void)downTime;
+    return 1;
+}
+
 static void onFocus(void *env, jobject self, jlong h, jboolean focused) {
     fprintf(stderr, "[gameact] onWindowFocusChangedNative %d\n", focused);
 }
@@ -114,20 +155,25 @@ ANDROIDRT_EXPORT jint JNI_OnLoad(void *vm, void *reserved) {
     void *const *invoke = *(void *const *const *)vm;
     jobject cls;
     static const JNINativeMethod natives[] = {
+#ifndef FAKE_GA_EXPORT_ONLY
         { "initializeNativeCode",
-          "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/content/res/AssetManager;[B"
-          "Landroid/content/res/Configuration;)J",
+          "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/content/res/AssetManager;[B" GA_CONFIG_SIG ")J",
           (void *)initNative },
+#endif
         { "onStartNative", "(J)V", (void *)onStart },
         { "onResumeNative", "(J)V", (void *)onResume },
         { "onPauseNative", "(J)V", (void *)onPause },
         { "onStopNative", "(J)V", (void *)onStop },
         { "onSurfaceCreatedNative", "(JLandroid/view/Surface;)V", (void *)onSurfaceCreated },
         { "onSurfaceChangedNative", "(JLandroid/view/Surface;III)V", (void *)onSurfaceChanged },
+        { "onSurfaceRedrawNeededNative", "(JLandroid/view/Surface;)V", (void *)onSurfaceRedrawNeeded },
+        { "onWindowInsetsChangedNative", "(J)V", (void *)onWindowInsetsChanged },
+        { "onContentRectChangedNative", "(JIIII)V", (void *)onContentRectChanged },
         { "onSurfaceDestroyedNative", "(J)V", (void *)onSurfaceDestroyed },
         { "onWindowFocusChangedNative", "(JZ)V", (void *)onFocus },
         { "onKeyDownNative", "(JLandroid/view/KeyEvent;)Z", (void *)onKeyDown },
         { "onKeyUpNative", "(JLandroid/view/KeyEvent;)Z", (void *)onKeyUp },
+        { "onTouchEventNative", "(JLandroid/view/MotionEvent;IIIIIJJIIIIIIFF)Z", (void *)onTouchLong },
         { "terminateNativeCode", "(J)V", (void *)terminate },
     };
     (void)reserved;

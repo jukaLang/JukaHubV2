@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -21,13 +22,41 @@ func TestApkStoreNativeLauncherBeatsBundledEngine(t *testing.T) {
 }
 
 func TestApkStoreJavaEngineIsAddableStartupOnly(t *testing.T) {
-	for _, engine := range []string{apkEngineSDL, apkEngineGodot, apkEngineUnity} {
+	// Engines AndroidRT has no native driver for, and engine labels with no
+	// engine library found, stay on the Java startup tier.
+	for _, engine := range []string{apkEngineSDL, apkEngineGodot, apkEngineGameMaker, apkEngineUnity, apkEngineLove} {
 		in := apkStoreVerdictInput{
 			ChosenABI: "arm64-v8a", Engine: engine, HasCode: true, Launcher: "org.libsdl.app.SDLActivity",
 		}
 		tier, verdict, _ := apkStoreVerdict(in)
 		if tier != apkTierJava || !tier.canAdd() || verdict != apkJavaVerdict {
-			t.Errorf("Java-started %s = %v (%q), want an addable Java APK", engine, tier, verdict)
+			t.Errorf("Java-started %s without its engine library = %v (%q), want an addable Java APK", engine, tier, verdict)
+		}
+	}
+}
+
+func TestApkStoreRunnableEngineNativeStartIsTryable(t *testing.T) {
+	for _, engine := range []string{apkEngineSDL, apkEngineGodot, apkEngineGameMaker} {
+		in := apkStoreVerdictInput{
+			ChosenABI: "arm64-v8a", Engine: engine, EngineReady: true, HasCode: true,
+			Launcher: "org.example.EngineActivity",
+		}
+		tier, verdict, why := apkStoreVerdict(in)
+		if tier != apkTierNative || !tier.canAdd() || !strings.Contains(verdict, "try it") {
+			t.Errorf("runnable %s = %v (%q), want an addable native engine game", engine, tier, verdict)
+		}
+		if !strings.Contains(why, engine) {
+			t.Errorf("runnable %s explanation does not name the engine: %q", engine, why)
+		}
+		if apkStoreVerdictScreenless(in) {
+			t.Errorf("runnable %s was marked screenless", engine)
+		}
+		if title, _, gated := apkStoreLaunchNotice(apkStoreInfo{Tier: tier, Verdict: verdict}); gated {
+			t.Errorf("runnable %s asks before starting (sheet title %q)", engine, title)
+		}
+		in.ChosenABI = "armeabi-v7a"
+		if tier, _, _ := apkStoreVerdict(in); tier != apkTierWrongCPU {
+			t.Errorf("32-bit runnable %s = %v, want wrong CPU", engine, tier)
 		}
 	}
 }

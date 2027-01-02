@@ -92,9 +92,18 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
     subclass. For a direct NativeActivity or GameActivity launcher without a
     named library, the same search selects the library that exports the
     corresponding entry instead of guessing from library size.
+  * for a Godot, GameMaker or SDL APK whose Java shell AndroidRT can drive
+    natively, which library carries the engine's native start
+    (`libgodot_android.so`'s GodotLib natives, `libyoyo.so`'s RunnerJNILib
+    natives, or SDL's `SDL_main`/SDLActivity natives). That library becomes
+    the profile's `mainLib`, so the runner skips the Java shell and calls the
+    engine directly. A Godot, GameMaker or SDL label with no such library
+    found stays on the Java startup tier.
 
-  The verdict is one of: **Native APK — try it (experimental)**, **Minecraft
-  class pack (experimental)**, **Native entry, Java start — may not run**,
+  The verdict is one of: **Native APK — try it (experimental)**, **Godot /
+  GameMaker / SDL game — try it (experimental)** (the engine library was
+  found and AndroidRT drives its native start directly), **Minecraft class
+  pack (experimental)**, **Native entry, Java start — may not run**,
   **Java app — try it (experimental)** (the DEX interpreter runs the activity
   and the views it builds are drawn at 60 fps; the APK can be added from **Your
   APKs** and Play starts it. Where the store knows the app cannot draw — an
@@ -110,6 +119,9 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   native launcher takes precedence
   over a bundled SDL or other engine library, so such an APK can be tried even
   when its libraries also identify an engine that normally starts in Java.
+  A Godot, GameMaker or SDL engine game with its engine library found is a
+  native-tier download, so a verified Store entry such as Astro Strike is
+  installed and played from the Store directly.
 
   A on an APK offers **Add to Games**: the store writes one profile per APK to
   `<data>/game-profiles/local/apkstore-<id>.json` (runtime `androidpak`; the
@@ -2114,15 +2126,16 @@ that only compute, or fall back to GLES, are unaffected.
 
 ## Limits
 
-* AndroidRT runs native (NDK) apps and games, and it runs a Java activity on the
-  DEX interpreter, drawing the views it builds at 60 fps; a plain Java/Kotlin app
-  is therefore a native game's equal in the store. What it still cannot do is
-  draw an engine's own surface or supply Android's heavy parts (Resources,
-  Leanback, MediaCodec, a full ART), so the engines that draw through their own
-  OpenGL surface (Unity, Unreal, Godot, GameMaker, LÖVE, Cocos2d-x) and TV/media
-  apps still cannot run, and the store says so — with the route that works
-  instead where there is one (a PortMaster build, PortMaster's GMLoader for
-  GameMaker games).
+* AndroidRT runs native (NDK) apps and games, drives Godot's GodotLib,
+  GameMaker's libyoyo RunnerJNILib and SDL's SDL_main natively, and runs a Java
+  activity on the DEX interpreter, drawing the views it builds at 60 fps; a
+  plain Java/Kotlin app is therefore a native game's equal in the store. What
+  it still cannot do is draw an engine's own surface through a Java View/GL
+  bridge or supply Android's heavy parts (Resources, Leanback, MediaCodec, a
+  full ART), so engines without a native driver (Unity, Unreal, LÖVE,
+  Cocos2d-x and the like) and TV/media apps still cannot run, and the store
+  says so — with the route that works instead where there is one (a
+  PortMaster build, PortMaster's GMLoader for GameMaker games).
   JukaHub's own Java (Tools → Java, [JAVA.md](JAVA.md)) runs desktop `.jar`
   programs and J2ME phone games, but it is not what runs an APK's DEX code;
   `src/dexvm.c` is. A real Android screen and full app support still need a
@@ -5874,9 +5887,11 @@ The script uses `tmp/app-corpus/run.sh` and its APK set, runs each app for 6 s
   `PackageInfo.requestedPermissions` / `ApplicationInfo.metaData` fields;
   `PackageManager.getPackageInfo` fills `applicationInfo`. This moved Godot 4
   (Pocket Broomball 6.1.3) and Godot 3 (Pirate Solitaire 1.3) past their storage
-  and sensor exceptions into the Java activity frame loop. **Godot native GL
-  rendering is still not supported**: Godot's `GLSurfaceView` renderer bridge
-  is not driven, so these titles do not draw their games yet.
+  and sensor exceptions into the Java activity frame loop. At that point Godot
+  native GL rendering was not supported: Godot's `GLSurfaceView` renderer
+  bridge was not driven. Later, Godot APKs whose library exports GodotLib's
+  natives are driven by the native Godot runner (`src/godotrun.c`); the Java
+  `GLSurfaceView` bridge for other Godot titles is still not driven.
 
 Checks: arm64 runtime cross-build (`build-tsp.sh`) passed; host loader build
 (`build-loader.sh` in WSL) passed. All game runs were on the WSL host with
