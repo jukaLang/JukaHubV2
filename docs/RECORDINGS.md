@@ -66,9 +66,13 @@ time-lapse and Screen Share do, so the game does not need to support recording.
   recording**.
 - A **● REC** pill at the top of JukaHub's screens shows the time while it runs.
 
-Clips are MP4 (up to 640 px wide, 30 fps, MPEG-4, video only — the handheld has
-no way to capture game sound), saved in this folder as
-`<Game> - <date time>.mp4`. On CrossMix the Screen Recorder app's clips
+Clips are MP4 (MPEG-4, video only — the handheld has no way to capture game
+sound), saved in this folder as `<Game> - <date time>.mp4`. **Settings → Display
+→ Screen recording quality** chooses **High quality** (640 px wide, 30 fps, the
+default, sharp text and small files) or **Higher FPS** (384 px wide, 60 fps,
+lower quality for smoother motion); the choice applies to new recordings, and
+both modes keep ffmpeg on one encoder thread at nice 10 so the game stays first
+in the CPU queue. On CrossMix the Screen Recorder app's clips
 (`Apps/ScreenRecorder/output`) are listed here too. A recording stops by itself
 after 30 minutes, when less than 150 MB is free on the card, or when the battery
 drops to 5 % unplugged; a clip cut short (power loss, a crash) still plays up to

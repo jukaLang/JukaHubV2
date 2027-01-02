@@ -948,8 +948,9 @@ func setBuildSections() []setSection {
 					// Each game's own brightness and colour temperature
 					// (game_display_profile.go).
 					gameDisplayProfileSettingsRow(),
-					// The screen recorder's countdown and microphone
-					// (screenrec_countdown.go).
+					// The screen recorder's quality, countdown and microphone
+					// (screenrec_quality.go, screenrec_countdown.go).
+					screenRecQualitySettingsRow(),
 					screenRecCountdownSettingsRow(),
 					screenRecMicSettingsRow(),
 				},
