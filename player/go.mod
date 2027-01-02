@@ -4,9 +4,9 @@ go 1.27.5
 
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
-	github.com/andybalholm/brotli v1.2.7
+	github.com/andybalholm/brotli v1.3.0
 	github.com/bwmarrin/discordgo v0.29.0
-	github.com/dlclark/regexp2/v2 v2.16.0
+	github.com/dlclark/regexp2/v2 v2.19.0
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
 	github.com/gen2brain/gav1d v0.4.1
 	github.com/gorilla/websocket v1.5.3
@@ -15,10 +15,10 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/miekg/dns v1.1.74
 	github.com/pkg/sftp v1.13.13
-	github.com/shirou/gopsutil/v4 v4.26.11
+	github.com/shirou/gopsutil/v4 v4.26.12
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/thesyncim/gopus v0.2.11
-	github.com/tidwall/gjson v1.22.1
+	github.com/tidwall/gjson v1.22.3
 	github.com/ulikunitz/xz v0.5.18
 	github.com/veandco/go-sdl2 v0.4.40
 	go.etcd.io/bbolt v1.5.1
@@ -58,7 +58,7 @@ require (
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
-	github.com/tidwall/match v1.2.2 // indirect
+	github.com/tidwall/match v1.2.3 // indirect
 	github.com/tidwall/pretty v1.3.2 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
