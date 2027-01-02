@@ -960,6 +960,10 @@ func streamableSource(ctx context.Context, config *Config, ytDlpPath, source str
 		rememberDirectStream(source, video, height)
 		return video, true
 	}
+	// Only the Lunar resolver can read these pages; yt-dlp cannot.
+	if lunarxSourceURL(source) {
+		return "", false
+	}
 	ctx, cancel := context.WithTimeout(ctx, streamResolveBudget)
 	defer cancel()
 	// If the card was already being prefetched, wait for that extraction

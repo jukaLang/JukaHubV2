@@ -2696,6 +2696,17 @@ func (s *webJSSession) nPBKDF2(call goja.FunctionCall) goja.Value {
 	prf := hmac.New(ctor, password)
 	hLen := prf.Size()
 	blocks := (length + hLen - 1) / hLen
+	// The watchdog cannot interrupt a loop running in Go, so bound the total
+	// work and look at the pass's deadline along the way.
+	if int64(iterations)*int64(blocks) > 20000000 {
+		return goja.Null()
+	}
+	started, done := time.Now(), 0
+	stopped := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.abort != "" || time.Now().After(s.deadline) || time.Since(started) > s.callTimeout
+	}
 	out := make([]byte, 0, blocks*hLen)
 	buf := make([]byte, 4)
 	for block := 1; block <= blocks; block++ {
@@ -2709,6 +2720,9 @@ func (s *webJSSession) nPBKDF2(call goja.FunctionCall) goja.Value {
 		u := prf.Sum(nil)
 		t := append([]byte(nil), u...)
 		for i := 1; i < iterations; i++ {
+			if done++; done%4096 == 0 && stopped() {
+				return goja.Null()
+			}
 			prf.Reset()
 			_, _ = prf.Write(u)
 			u = prf.Sum(nil)
@@ -2717,6 +2731,9 @@ func (s *webJSSession) nPBKDF2(call goja.FunctionCall) goja.Value {
 			}
 		}
 		out = append(out, t...)
+		if done++; done%256 == 0 && stopped() {
+			return goja.Null()
+		}
 	}
 	if len(out) > length {
 		out = out[:length]
@@ -2828,8 +2845,12 @@ func (s *webJSSession) nZlib(call goja.FunctionCall) goja.Value {
 		if err != nil || r == nil {
 			return goja.Null()
 		}
-		out, err = io.ReadAll(io.LimitReader(r, 64<<20))
+		out, err = io.ReadAll(io.LimitReader(r, 64<<20+1))
 		_ = r.Close()
+		if len(out) > 64<<20 {
+			// Too large: fail, rather than hand the page cut-off data.
+			return goja.Null()
+		}
 	case "deflate":
 		var w io.WriteCloser
 		var buf bytes.Buffer

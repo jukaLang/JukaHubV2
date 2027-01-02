@@ -231,6 +231,14 @@ func ytDownloadAndPlay(parent context.Context, config *Config, ytDlpPath, page s
 		parent = context.Background()
 	}
 	page = strings.TrimSpace(page)
+	if lunarxSourceURL(page) {
+		// There is no download to fall back on: yt-dlp cannot read these
+		// pages, and its error would only mislead.
+		if parent.Err() == nil {
+			showToast("Could not play this Lunar video — try again, or pick another episode", ToastError())
+		}
+		return false
+	}
 	if frac, running := ytdlBgRunningFor(page); running {
 		// The same video is already downloading behind the user: a second copy
 		// would only race it for the Wi-Fi.
